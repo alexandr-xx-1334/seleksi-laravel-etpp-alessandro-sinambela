@@ -31,10 +31,11 @@ Instalasi cukup dilakukan sekali. Jalankan semua perintah di terminal.
 
 ### 1. Masuk ke folder project
 
-Unduh atau clone project ini, lalu masuk ke foldernya:
+Clone project ini, lalu masuk ke foldernya:
 
 ```bash
-cd e-tpp-asn
+git clone https://github.com/alexandr-xx-1334/seleksi-laravel-etpp-alessandro-sinambela.git
+cd seleksi-laravel-etpp-alessandro-sinambela
 ```
 
 ### 2. Unduh library yang dibutuhkan
