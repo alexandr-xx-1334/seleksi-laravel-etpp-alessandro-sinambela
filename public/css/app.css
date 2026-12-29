@@ -1,0 +1,71 @@
+:root {
+    --tinta: #17313a;
+    --utama: #0f5c5c;
+    --utama-gelap: #0a4545;
+    --garis: #d9e2e1;
+    --latar: #f4f7f6;
+    --redup: #566b70;
+
+    --bs-body-color: var(--tinta);
+    --bs-border-color: var(--garis);
+    --bs-link-color-rgb: 15, 92, 92;
+    --bs-link-hover-color-rgb: 10, 69, 69;
+}
+
+body { background: var(--latar); }
+
+.navbar { background: var(--utama-gelap); }
+.navbar .nav-link { color: rgb(255 255 255 / .8); }
+.navbar .nav-link:hover { color: #fff; }
+.navbar .nav-link.active { color: #fff; box-shadow: inset 0 -2px #fff; }
+
+.btn-primary {
+    --bs-btn-bg: var(--utama);
+    --bs-btn-border-color: var(--utama);
+    --bs-btn-hover-bg: var(--utama-gelap);
+    --bs-btn-hover-border-color: var(--utama-gelap);
+    --bs-btn-active-bg: var(--utama-gelap);
+    --bs-btn-active-border-color: var(--utama-gelap);
+}
+
+.btn-link {
+    --bs-btn-color: var(--utama);
+    --bs-btn-hover-color: var(--utama-gelap);
+    --bs-btn-active-color: var(--utama-gelap);
+}
+
+.form-control:focus, .form-select:focus {
+    border-color: var(--utama);
+    box-shadow: 0 0 0 .2rem rgb(15 92 92 / .18);
+}
+
+h1 { font-size: 1.6rem; font-weight: 650; }
+h2 { font-size: 1.1rem; font-weight: 650; }
+.redup { color: var(--redup); }
+
+.panel { background: #fff; border: 1px solid var(--garis); border-radius: .5rem; }
+.panel-isi { padding: 1.25rem; }
+.panel .table { margin: 0; }
+.panel .table > :not(caption) > * > * { padding: .7rem 1.25rem; vertical-align: middle; }
+.panel .table thead th { font-size: .85rem; font-weight: 600; color: var(--redup); white-space: nowrap; }
+.panel .table tbody tr:last-child > * { border-bottom: 0; }
+
+.angka { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.total { font-weight: 650; }
+.hasil-total { font-size: 1.9rem; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.form-sempit { max-width: 40rem; }
+
+dl.rincian { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1.5rem; margin: 0; }
+dl.rincian dt { font-weight: 400; color: var(--redup); }
+dl.rincian dd { margin: 0; overflow-wrap: anywhere; }
+
+.pagination { --bs-pagination-active-bg: var(--utama); --bs-pagination-active-border-color: var(--utama); margin: 0; }
+
+/* Tanpa ini, teks .visually-hidden di kepala tabel ikut melebarkan halaman di layar kecil. */
+.table-responsive { position: relative; }
+
+@media (max-width: 575.98px) {
+    .panel .table > :not(caption) > * > * { padding: .6rem .5rem; }
+    .panel .table > :not(caption) > * > :first-child { padding-left: 1.25rem; }
+    .panel .table > :not(caption) > * > :last-child { padding-right: 1.25rem; }
+}
