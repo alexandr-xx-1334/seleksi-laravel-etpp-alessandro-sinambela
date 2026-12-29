@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Presentasi E-TPP ASN</title>
+<!--
+  Slide digambar di satu <canvas>. Tidak butuh internet maupun server: cukup buka file ini di browser.
+  Gambar diambil dari docs/screenshots dan docs/panduan, jadi file ini harus tetap berada di folder docs.
+
+  Tombol:
+    Kanan / Spasi / klik   langkah berikutnya        Kiri       langkah sebelumnya
+    Bawah / Atas           lompat antar slide        F          layar penuh
+    N                      jendela catatan           angka lalu Enter   buka slide nomor itu
+
+  Isi slide ada di array SLIDE di bawah. Kolom `catatan` hanya tampil di jendela catatan.
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #f4f7f6; overflow: hidden; }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+  body.diam { cursor: none; }
+  nav {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; gap: 4px; padding: 5px; border-radius: 8px; background: #17313a;
+    transition: opacity .2s;
+  }
+  body.diam nav:not(:focus-within) { opacity: 0; pointer-events: none; }
+  nav button {
+    font: 500 14px system-ui, sans-serif; color: #fff; background: transparent;
+    border: 0; border-radius: 5px; padding: 9px 13px; cursor: pointer; white-space: nowrap;
+  }
+  nav button:hover { background: #ffffff24; }
+  nav button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+  #teks { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @media (prefers-reduced-motion: reduce) { nav { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="layar" aria-hidden="true"></canvas>
+<div id="teks" aria-live="polite"></div>
+<nav aria-label="Kendali presentasi">
+  <button id="b-mundur">Mundur</button>
+  <button id="b-maju">Maju</button>
+  <button id="b-catatan">Catatan</button>
+  <button id="b-penuh">Layar penuh</button>
+</nav>
+
+<script>
+'use strict';
+
+/* ---------- Dasar ---------- */
+
+const L = 1920, T = 1080;             // ukuran slide; semua koordinat memakai satuan ini
+const KIRI = 110, KANAN = L - 110;
+const W = {                            // warna mengikuti public/css/app.css
+  tinta: '#17313a', utama: '#0f5c5c', gelap: '#0a4545', garis: '#c9d6d4',
+  latar: '#f4f7f6', redup: '#566b70', putih: '#ffffff', kinerja: '#2b7a73',
+  muda: '#dfeae8', penanda: '#c44e27',
+};
+const HURUF = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+const kanvas = document.getElementById('layar');
+const c = kanvas.getContext('2d');
+const gambar = {};
+
+const campur = (a, b, t) => a + (b - a) * t;
+const campurKotak = (a, b, t) => a.map((v, i) => campur(v, b[i], t));
+const halus = t => 1 - Math.pow(1 - t, 3);
+const rupiah = n => 'Rp' + Math.round(n).toString().replace(/\B(?=(\d{3})+$)/g, '.');
+
+function font(ukuran, tebal = 400, keluarga = HURUF) { c.font = `${tebal} ${ukuran}px ${keluarga}`; }
+
+/** Menulis teks dengan pemenggalan baris otomatis. Mengembalikan y di bawah baris terakhir. */
+function tulis(teks, x, y, o = {}) {
+  const { ukuran = 30, tebal = 400, warna = W.tinta, lebar = 9999, rata = 'left', keluarga = HURUF } = o;
+  const baris = o.baris || ukuran * 1.4;
+  font(ukuran, tebal, keluarga);
+  c.fillStyle = warna; c.textAlign = rata; c.textBaseline = 'top';
+  let isi = '';
+  for (const kata of teks.split(' ')) {
+    const coba = isi ? isi + ' ' + kata : kata;
+    if (isi && c.measureText(coba).width > lebar) { c.fillText(isi, x, y); y += baris; isi = kata; }
+    else isi = coba;
+  }
+  c.fillText(isi, x, y);
+  return y + baris;
+}
+
+function kotak(x, y, w, h, o = {}) {
+  c.beginPath(); c.roundRect(x, y, w, h, o.r ?? 10);
+  if (o.isi) { c.fillStyle = o.isi; c.fill(); }
+  if (o.tepi) { c.strokeStyle = o.tepi; c.lineWidth = o.tebal || 2; c.stroke(); }
+}
+
+function garis(x1, y1, x2, y2, warna = W.garis, tebal = 2) {
+  c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2);
+  c.strokeStyle = warna; c.lineWidth = tebal; c.stroke();
+}
+
+function panah(x1, y1, x2, y2, warna = W.redup) {
+  garis(x1, y1, x2, y2, warna, 3);
+  const a = Math.atan2(y2 - y1, x2 - x1), p = 13;
+  c.beginPath();
+  c.moveTo(x2 - p * Math.cos(a - .6), y2 - p * Math.sin(a - .6));
+  c.lineTo(x2, y2);
+  c.lineTo(x2 - p * Math.cos(a + .6), y2 - p * Math.sin(a + .6));
+  c.stroke();
+}
+
+const judul = teks => tulis(teks, KIRI, 88, { ukuran: 60, tebal: 700, lebar: KANAN - KIRI, baris: 72 });
+
+/* ---------- Screenshot dengan kamera dan sorotan ---------- */
+
+/** Area gambar yang terlihat saat `fokus` disorot. `potong` adalah batas luarnya. */
+function kamera(potong, fokus) {
+  if (!fokus) return potong;
+  const [px, py, pw, ph] = potong, [fx, fy, fw, fh] = fokus, rasio = pw / ph;
+  const w = Math.min(pw, Math.max(fw + 70, (fh + 70) * rasio, pw * .7)), h = w / rasio;
+  const jepit = (v, a, b) => Math.max(a, Math.min(b, v));
+  return [jepit(fx + fw / 2 - w / 2, px, px + pw - w), jepit(fy + fh / 2 - h / 2, py, py + ph - h), w, h];
+}
+
+/** dari/ke: { fokus } atau null. t: kemajuan animasi 0 sampai 1. */
+function tangkapan(berkas, potong, k, fokusLama, fokus, t) {
+  const [x, y, w, h] = k, img = gambar[berkas];
+  c.save();
+  c.beginPath(); c.roundRect(x, y, w, h, 10); c.clip();
+  if (!img) {
+    kotak(x, y, w, h, { isi: W.muda, r: 0 });
+    tulis(`Gambar docs/${berkas} tidak ditemukan`, x + 30, y + 30, { ukuran: 26, warna: W.redup, lebar: w - 60 });
+  } else {
+    const [vx, vy, vw, vh] = campurKotak(kamera(potong, fokusLama), kamera(potong, fokus), t);
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(img, vx, vy, vw, vh, x, y, w, h);
+    const f = fokus && fokusLama ? campurKotak(fokusLama, fokus, t) : fokus || fokusLama;
+    const redup = campur(fokusLama ? .55 : 0, fokus ? .55 : 0, t);
+    if (f && redup > 0) {
+      const s = w / vw;
+      c.beginPath(); c.rect(x, y, w, h);
+      c.roundRect(x + (f[0] - vx) * s, y + (f[1] - vy) * s, f[2] * s, f[3] * s, 10);
+      c.fillStyle = `rgba(23,49,58,${redup})`; c.fill('evenodd');
+    }
+  }
+  c.restore();
+  kotak(x, y, w, h, { tepi: W.garis });
+}
+
+/* ---------- Tata letak slide fitur: daftar di kiri, screenshot di kanan ---------- */
+
+function bingkai(potong) {
+  const w = Math.min(1080, 740 * potong[2] / potong[3]), h = w * potong[3] / potong[2];
+  return [KANAN - w, 224, w, h];
+}
+
+function slideFitur(s, langkah, t, lama) {
+  judul(s.judul);
+  const keadaan = i => {
+    const b = i > 0 ? s.butir[i - 1] : {};
+    return { berkas: b.gambar || s.gambar, potong: b.potong || (b.gambar ? null : s.potong), fokus: b.fokus || null };
+  };
+  const kini = keadaan(langkah), dulu = keadaan(lama);
+  const sama = kini.berkas === dulu.berkas;
+  tangkapan(kini.berkas, kini.potong, bingkai(kini.potong), sama ? dulu.fokus : null, kini.fokus, t);
+
+  const semua = [s.potong, ...s.butir.map(b => b.potong).filter(Boolean)];
+  const lebar = Math.min(...semua.map(p => bingkai(p)[0])) - KIRI - 70;
+  let y = 230;
+  if (s.pembuka) y = tulis(s.pembuka, KIRI, y, { ukuran: 30, lebar }) + 34;
+  s.butir.forEach((b, i) => {
+    const aktif = langkah === 0 || langkah === i + 1;
+    let x = KIRI;
+    for (const n of b.nomor || []) {   // nomor sama dengan penanda di gambar panduan
+      c.beginPath(); c.arc(x + 20, y + 18, 20, 0, 7);
+      c.fillStyle = aktif ? W.penanda : W.redup; c.fill();
+      tulis(n, x + 20, y + 6, { ukuran: 24, tebal: 700, warna: W.putih, rata: 'center' });
+      x += 50;
+    }
+    y = tulis(b.nama, x, y, { ukuran: 34, tebal: 700, warna: aktif ? W.tinta : W.redup, lebar: lebar - (x - KIRI) });
+    y = tulis(b.isi, KIRI, y + 6, { ukuran: 29, warna: aktif ? W.tinta : W.redup, lebar }) + 34;
+  });
+}
+
+const fitur = s => ({ ...s, langkah: s.butir.length, gambarSlide: slideFitur });
+
+/* ---------- Isi slide ---------- */
+
+const G = {
+  dashboard: 'screenshots/dashboard.png', pegawai: 'screenshots/pegawai.png',
+  hitung: 'screenshots/hitung-tpp.png', hasil: 'screenshots/hasil-simulasi.png',
+  riwayat: 'screenshots/riwayat.png', bobotSalah: 'screenshots/parameter-tidak-valid.png',
+  pParameter: 'panduan/02-parameter.png', pTambah: 'panduan/04-tambah-pegawai.png',
+  pTersimpan: 'panduan/05-pegawai-tersimpan.png', pHitung: 'panduan/06-hitung-tpp.png',
+  pHasil: 'panduan/07-hasil.png', pUbah: 'panduan/09-ubah-hapus.png', pSalah: 'panduan/10-pesan-salah.png',
+};
+
+const SLIDE = [
+  {
+    judul: 'E-TPP ASN',
+    catatan: [
+      'Perkenalkan diri, lalu sebutkan isi presentasi: rumus, alur aplikasi, isi kodenya, dan demo.',
+      'E-TPP ASN adalah aplikasi web untuk mensimulasikan TPP pegawai. Ini prototipe untuk simulasi, bukan sistem penetapan pembayaran resmi.',
+      'Dibuat dengan Laravel 13, PHP 8.4, MySQL, dan Bootstrap.',
+    ],
+    gambarSlide() {
+      c.fillStyle = W.gelap; c.fillRect(-L, -T, 3 * L, 3 * T);
+      const img = gambar[G.dashboard];
+      if (img) {
+        c.save(); c.beginPath(); c.roundRect(960, 210, 1300, 823, 12); c.clip();
+        c.drawImage(img, 960, 210, 1300, 823); c.restore();
+      }
+      tulis('E-TPP ASN', KIRI, 340, { ukuran: 124, tebal: 700, warna: W.putih });
+      tulis('Aplikasi simulasi perhitungan Tambahan Penghasilan Pegawai', KIRI, 510,
+        { ukuran: 42, warna: W.putih, lebar: 720, baris: 58 });
+      tulis('Alessandro Sinambela', KIRI, 700, { ukuran: 32, tebal: 600, warna: W.putih });
+      tulis('Laravel 13, PHP 8.4, MySQL, Bootstrap', KIRI, 750, { ukuran: 28, warna: '#c4dad7' });
+    },
+  },
+
+  {
+    judul: 'TPP dihitung dari kehadiran dan kinerja',
+    langkah: 3,
+    catatan: [
+      'Awal: nilai dasar Rp5.000.000 dibagi menurut bobot, yaitu 40% kehadiran dan 60% kinerja.',
+      'Langkah 1: kehadiran 90%, jadi pegawai mendapat Rp1.800.000 dari maksimal Rp2.000.000.',
+      'Langkah 2: kinerja 80%, jadi mendapat Rp2.400.000 dari maksimal Rp3.000.000.',
+      'Langkah 3: keduanya dijumlahkan menjadi Rp4.200.000. Setiap komponen dibulatkan ke rupiah terdekat sebelum dijumlahkan, jadi total selalu cocok dengan rinciannya.',
+    ],
+    gambarSlide(s, langkah, t, lama) {
+      judul(s.judul);
+      const lebar = KANAN - KIRI, y = 390, h = 170;
+      const isi = n => campur(lama >= n ? 1 : 0, langkah >= n ? 1 : 0, t);
+      tulis('Nilai dasar', KIRI, 250, { ukuran: 32, warna: W.redup });
+      tulis('Rp5.000.000', KIRI, 290, { ukuran: 48, tebal: 700 });
+      const bagian = [
+        { nama: 'Kehadiran', bobot: 40, persen: 90, x: KIRI, w: lebar * .4 - 6, warna: W.utama, n: 1 },
+        { nama: 'Kinerja', bobot: 60, persen: 80, x: KIRI + lebar * .4 + 6, w: lebar * .6 - 6, warna: W.kinerja, n: 2 },
+      ];
+      for (const b of bagian) {
+        const k = isi(b.n), nilai = 5e6 * b.bobot / 100 * b.persen / 100;
+        kotak(b.x, y, b.w, h, { isi: W.muda, r: 8 });
+        if (k > 0) {
+          kotak(b.x, y, b.w * b.persen / 100 * k, h, { isi: b.warna, r: 8 });
+          c.save(); c.beginPath(); c.rect(b.x, y, b.w * b.persen / 100 * k, h); c.clip();
+          tulis(rupiah(nilai * k), b.x + 32, y + 55, { ukuran: 48, tebal: 700, warna: W.putih });
+          c.restore();
+        }
+        tulis(`${b.nama}, bobot ${b.bobot}%`, b.x, y + h + 26, { ukuran: 34, tebal: 700 });
+        c.globalAlpha = k;
+        tulis(`Rp5.000.000 × ${b.bobot}% × ${b.persen}%`, b.x, y + h + 76, { ukuran: 30 });
+        c.globalAlpha = 1;
+      }
+      c.globalAlpha = isi(3);
+      garis(KIRI, 770, KANAN, 770);
+      tulis('Total TPP', KIRI, 812, { ukuran: 34, warna: W.redup });
+      tulis('Rp4.200.000', KIRI, 856, { ukuran: 92, tebal: 700, warna: W.utama });
+      tulis('Rp1.800.000 + Rp2.400.000', KANAN, 890, { ukuran: 36, rata: 'right' });
+      c.globalAlpha = 1;
+    },
+  },
+
+  {
+    judul: 'Empat langkah dari parameter sampai riwayat',
+    catatan: [
+      'Pertama, cek parameter. Nilainya sudah terisi dari awal, jadi boleh dilewati.',
+      'Kedua, tambah pegawai kalau belum ada di daftar.',
+      'Ketiga, isi persentase kehadiran dan kinerja, lalu hitung.',
+      'Keempat, hasil langsung tampil dan otomatis masuk ke riwayat.',
+      'Slide berikutnya membahas halamannya satu per satu.',
+    ],
+    gambarSlide(s) {
+      judul(s.judul);
+      const w = 385, h = 285, sela = (KANAN - KIRI - 4 * w) / 3;
+      [
+        [G.pParameter, 'Cek parameter', 'Nilai dasar dan bobot. Sudah terisi sejak awal.'],
+        [G.pTambah, 'Tambah pegawai', 'Dilewati kalau pegawainya sudah ada di daftar.'],
+        [G.pHitung, 'Hitung TPP', 'Isi periode, kehadiran, dan kinerja.'],
+        [G.pHasil, 'Lihat hasil', 'Langsung tampil dan otomatis masuk ke riwayat.'],
+      ].forEach(([berkas, nama, isi], i) => {
+        const x = KIRI + i * (w + sela), y = 300;
+        const potong = i === 3 ? [425, 200, 565, 418] : [14, 69, 663, 490.8];
+        tangkapan(berkas, potong, [x, y, w, h], null, null, 1);
+        if (i < 3) panah(x + w + 9, y + h / 2, x + w + sela - 9, y + h / 2);
+        const bawah = tulis(`${i + 1}. ${nama}`, x, y + h + 36, { ukuran: 36, tebal: 700, lebar: w });
+        tulis(isi, x, bawah + 8, { ukuran: 30, lebar: w });
+      });
+    },
+  },
+
+  fitur({
+    judul: 'Dashboard merangkum kondisi saat ini',
+    gambar: G.dashboard, potong: [0, 0, 1200, 760],
+    butir: [
+      { nama: 'Parameter yang berlaku', isi: 'Nilai dasar dan bobot yang dipakai untuk simulasi berikutnya.', fokus: [36, 128, 656, 176] },
+      { nama: 'Data tersimpan', isi: 'Jumlah pegawai dan simulasi.', fokus: [696, 128, 468, 176] },
+      { nama: 'Simulasi terbaru', isi: 'Lima hasil terakhir. Setiap baris punya tautan ke rinciannya.', fokus: [32, 316, 1136, 428] },
+    ],
+    catatan: [
+      'Ini halaman pertama yang terbuka. Tidak ada login karena penggunanya hanya administrator.',
+      'Langkah 1: parameter yang sedang berlaku.',
+      'Langkah 2: jumlah data. Angkanya bisa diklik untuk membuka daftarnya.',
+      'Langkah 3: simulasi terbaru. Semua nama di sini adalah data contoh dari seeder.',
+    ],
+  }),
+
+  fitur({
+    judul: 'Nilai dasar dan bobot bisa diatur',
+    gambar: G.pParameter, potong: [0, 0, 700, 560],
+    butir: [
+      { nomor: ['2'], nama: 'Nilai dasar TPP', isi: 'Bilangan bulat, maksimal Rp1 miliar.', fokus: [40, 146, 636, 100] },
+      { nomor: ['3', '4'], nama: 'Bobot kehadiran dan kinerja', isi: 'Jumlah keduanya harus tepat 100%. Totalnya langsung terlihat di bawah isian.', fokus: [40, 258, 636, 108] },
+      { nomor: ['5'], nama: 'Simpan', isi: 'Berlaku untuk simulasi berikutnya. Riwayat yang sudah ada tidak berubah.', fokus: [40, 367, 620, 103] },
+    ],
+    catatan: [
+      'Parameter dibuat bisa diatur supaya perubahan kebijakan tidak perlu mengubah kode.',
+      'Langkah 1: nilai dasar diisi angka saja, tanpa titik.',
+      'Langkah 2: bobot kehadiran dan kinerja harus berjumlah 100%.',
+      'Langkah 3: tekankan bahwa riwayat lama tidak ikut berubah. Alasannya dijelaskan di slide 11.',
+    ],
+  }),
+
+  fitur({
+    judul: 'Data pegawai bisa ditambah, diubah, dan dihapus',
+    gambar: G.pegawai, potong: [0, 0, 1200, 760],
+    butir: [
+      { nama: 'Tambah', isi: 'Keempat kolom wajib diisi. NIP harus 18 digit dan belum terdaftar.', gambar: G.pTambah, potong: [0, 0, 1000, 640], fokus: [40, 146, 636, 420] },
+      { nama: 'Pesan berhasil', isi: 'Pegawai baru langsung muncul di daftar.', gambar: G.pTersimpan, potong: [0, 0, 1000, 640], fokus: [22, 119, 968, 82] },
+      { nama: 'Ubah dan hapus', isi: 'Hapus meminta konfirmasi. Riwayat simulasi pegawai itu tetap tersimpan.', gambar: G.pUbah, potong: [0, 0, 1000, 640], fokus: [806, 174, 164, 66] },
+    ],
+    catatan: [
+      'Awal: daftar pegawai berisi NIP, nama, unit kerja, dan jabatan. Datanya data contoh.',
+      'Langkah 1: form tambah pegawai. NIP dicek panjangnya dan tidak boleh ganda.',
+      'Langkah 2: setelah disimpan, muncul pesan hijau.',
+      'Langkah 3: menghapus pegawai tidak menghapus riwayat simulasinya.',
+    ],
+  }),
+
+  fitur({
+    judul: 'Hitung TPP cukup dari satu form',
+    gambar: G.pHitung, potong: [0, 0, 700, 545],
+    butir: [
+      { nomor: ['2'], nama: 'Pegawai', isi: 'Dipilih dari daftar yang sudah ada.', fokus: [40, 146, 636, 84] },
+      { nomor: ['3', '4'], nama: 'Periode', isi: 'Bulan dan tahun simulasi.', fokus: [40, 232, 636, 84] },
+      { nomor: ['5', '6'], nama: 'Kehadiran dan kinerja', isi: 'Persentase 0 sampai 100, boleh memakai dua angka desimal.', fokus: [40, 318, 636, 84] },
+      { nomor: ['7'], nama: 'Hitung dan simpan', isi: 'Satu tombol untuk menghitung sekaligus mencatat ke riwayat.', fokus: [40, 404, 620, 116] },
+    ],
+    catatan: [
+      'Contoh di gambar: Rina Wulandari, Desember 2026, kehadiran 95% dan kinerja 85%.',
+      'Langkah 1 sampai 3: jelaskan isian dari atas ke bawah.',
+      'Langkah 4: parameter yang dipakai terlihat di atas tombol, jadi pengguna tahu dasar hitungannya sebelum menekan tombol.',
+    ],
+  }),
+
+  fitur({
+    judul: 'Hasil tampil lengkap dengan rinciannya',
+    gambar: G.pHasil, potong: [0, 0, 1000, 620],
+    butir: [
+      { nomor: ['1'], nama: 'Total TPP', isi: 'Rp4.450.000 dari nilai dasar Rp5.000.000.', fokus: [430, 222, 540, 90] },
+      { nomor: ['2'], nama: 'Rincian per komponen', isi: 'Kehadiran Rp1.900.000 dan kinerja Rp2.550.000, lengkap dengan bobot dan persentasenya.', fokus: [424, 312, 566, 168] },
+    ],
+    catatan: [
+      'Ini hasil dari isian di slide sebelumnya.',
+      'Langkah 1: totalnya Rp4.450.000.',
+      'Langkah 2: Rp5.000.000 × 40% × 95% = Rp1.900.000. Rp5.000.000 × 60% × 85% = Rp2.550.000. Rumusnya juga ditulis di bawah tabel, jadi hasil bisa dicek manual.',
+    ],
+  }),
+
+  fitur({
+    judul: 'Semua simulasi tercatat di riwayat',
+    gambar: G.riwayat, potong: [0, 0, 1200, 760],
+    butir: [
+      { nama: 'Saring per periode', isi: 'Pilih satu periode atau tampilkan semuanya.', fokus: [32, 124, 360, 58] },
+      { nama: 'Nilai dan persentase', isi: 'Kedua komponen terlihat berdampingan dengan totalnya.', fokus: [424, 192, 436, 452] },
+      { nama: 'Rincian', isi: 'Membuka lagi halaman hasil yang tersimpan.', fokus: [1070, 236, 84, 406] },
+    ],
+    catatan: [
+      'Setiap perhitungan masuk ke sini, termasuk simulasi berulang untuk pegawai dan periode yang sama. Jadi beberapa skenario bisa dibandingkan.',
+      'Langkah 1: riwayat bisa disaring per periode.',
+      'Langkah 2: contoh menarik ada di Dewi Lestari. Kehadirannya 0%, jadi nilai kehadirannya Rp0, tetapi nilai kinerjanya tetap dihitung.',
+      'Langkah 3: rincian membaca data tersimpan, bukan menghitung ulang.',
+    ],
+  }),
+
+  {
+    judul: 'Isian yang salah ditolak dengan pesan yang jelas',
+    langkah: 2,
+    catatan: [
+      'Kalau ada isian yang salah, data tidak disimpan dan pengguna diberi tahu bagian yang harus diperbaiki.',
+      'Langkah 1: bobot 40% dan 50% hanya berjumlah 90%, jadi ditolak. Pesannya menyebut total saat ini.',
+      'Langkah 2: pegawai belum dipilih dan kehadiran diisi 120%. Pesannya muncul tepat di bawah isian yang salah.',
+      'Batas 0% dan 100% tetap diterima. Validasinya berjalan di server lewat Form Request.',
+    ],
+    gambarSlide(s, langkah, t, lama) {
+      judul(s.judul);
+      const w = 820, h = 633;
+      [
+        [G.bobotSalah, [20, 57, 680, 525], [50, 342, 624, 106], 'Total bobot bukan 100%', 'Pesannya menyebut total saat ini, yaitu 90%.'],
+        [G.pSalah, [10, 60, 680, 525], [40, 146, 636, 324], 'Pegawai kosong, kehadiran 120%', 'Pesannya muncul di bawah isian yang salah.'],
+      ].forEach(([berkas, potong, fokus, nama, isi], i) => {
+        const x = i ? KANAN - w : KIRI, f = n => n === i + 1 ? fokus : null;
+        tangkapan(berkas, potong, [x, 224, w, h], f(lama), f(langkah), t);
+        tulis(nama, x, 884, { ukuran: 36, tebal: 700, lebar: w });
+        tulis(isi, x, 936, { ukuran: 30, lebar: w });
+      });
+    },
+  },
+
+  {
+    judul: 'Hasil lama tidak berubah saat parameter diganti',
+    langkah: 2,
+    catatan: [
+      'Ini keputusan desain yang paling penting.',
+      'Awal: simulasi pertama memakai nilai dasar Rp5.000.000 dan menghasilkan Rp4.200.000.',
+      'Langkah 1: nilai dasar diganti menjadi Rp6.000.000. Simulasi pertama tetap Rp4.200.000 karena ia menyimpan salinan parameternya sendiri.',
+      'Langkah 2: simulasi baru dengan persentase yang sama memakai parameter baru, hasilnya Rp5.040.000.',
+      'Data pegawai juga disalin. Kalau pegawainya diubah atau dihapus, riwayatnya tetap utuh. Perilaku ini dijaga oleh test otomatis.',
+    ],
+    gambarSlide(s, langkah, t, lama) {
+      judul(s.judul);
+      const isi = n => campur(lama >= n ? 1 : 0, langkah >= n ? 1 : 0, t);
+      tulis('Nilai dasar yang berlaku', KIRI, 236, { ukuran: 32, warna: W.redup });
+      tulis(rupiah(campur(5e6, 6e6, isi(1))), KIRI, 280, { ukuran: 76, tebal: 700, warna: langkah ? W.penanda : W.tinta });
+
+      const k1 = 1180, k2 = KANAN, atas = 440, tinggi = 76;
+      tulis('Yang tersimpan di riwayat', KIRI, atas, { ukuran: 30, warna: W.redup });
+      tulis('Simulasi pertama', k1, atas, { ukuran: 32, tebal: 700, rata: 'right' });
+      garis(KIRI, atas + 58, KANAN, atas + 58, W.redup);
+      const baris = [
+        ['Nilai dasar', 'Rp5.000.000', 'Rp6.000.000'],
+        ['Bobot kehadiran dan kinerja', '40% dan 60%', '40% dan 60%'],
+        ['Persentase kehadiran dan kinerja', '90% dan 80%', '90% dan 80%'],
+        ['Total TPP', 'Rp4.200.000', 'Rp5.040.000'],
+      ];
+      baris.forEach(([nama, a], i) => {
+        const y = atas + 58 + i * tinggi, akhir = i === 3, o = { ukuran: akhir ? 40 : 32, tebal: akhir ? 700 : 400 };
+        tulis(nama, KIRI, y + (akhir ? 15 : 20), o);
+        tulis(a, k1, y + (akhir ? 15 : 20), { ...o, rata: 'right' });
+        garis(KIRI, y + tinggi, KANAN, y + tinggi);
+      });
+      c.globalAlpha = isi(2);
+      tulis('Simulasi baru', k2, atas, { ukuran: 32, tebal: 700, rata: 'right' });
+      baris.forEach(([, , b], i) => {
+        const y = atas + 58 + i * tinggi, akhir = i === 3;
+        tulis(b, k2, y + (akhir ? 15 : 20), { ukuran: akhir ? 40 : 32, tebal: akhir ? 700 : 400, rata: 'right', warna: i === 0 || akhir ? W.penanda : W.tinta });
+      });
+      c.globalAlpha = 1;
+      tulis('Data pegawai ikut disalin, jadi riwayat tetap utuh walaupun pegawainya diubah atau dihapus.',
+        KIRI, 866, { ukuran: 32, lebar: KANAN - KIRI });
+    },
+  },
+
+  {
+    judul: 'Setiap bagian kode punya satu tugas',
+    langkah: 5,
+    catatan: [
+      'Ini yang terjadi saat tombol Hitung dan simpan ditekan.',
+      'Langkah 1: SimulasiTppRequest memeriksa isian. Kalau salah, prosesnya berhenti di sini.',
+      'Langkah 2: controller hanya mengambil pegawai lalu memanggil service.',
+      'Langkah 3: service membaca parameter yang berlaku, meminta hitungan, dan menyimpan riwayat.',
+      'Langkah 4: KalkulatorTpp berisi rumus saja, tanpa database, jadi mudah diuji. Hitungannya memakai bilangan bulat supaya bebas dari galat pembulatan float.',
+      'Langkah 5: halaman hasil membaca data yang tersimpan, tanpa menghitung ulang.',
+    ],
+    gambarSlide(s, langkah) {
+      judul(s.judul);
+      const w = 385, h = 210, sela = (KANAN - KIRI - 4 * w) / 3, y1 = 290, y2 = 670;
+      const x = i => KIRI + i * (w + sela);
+      const simpul = (px, py, nama, isi, n) => {
+        const aktif = langkah === n;
+        kotak(px, py, w, h, { isi: aktif ? W.utama : W.putih, tepi: aktif ? W.utama : W.garis });
+        tulis(nama, px + 24, py + 28, { ukuran: 26, tebal: 700, keluarga: nama.includes(' ') || nama === 'MySQL' ? HURUF : MONO, warna: aktif ? W.putih : W.tinta });
+        tulis(isi, px + 24, py + 78, { ukuran: 28, lebar: w - 44, warna: aktif ? W.putih : W.tinta });
+      };
+      simpul(x(0), y1, 'SimulasiTppRequest', 'Memeriksa isian', 1);
+      simpul(x(1), y1, 'SimulasiTppController', 'Mengambil pegawai, memanggil service', 2);
+      simpul(x(2), y1, 'SimulasiTppService', 'Membaca parameter, menyimpan hasil', 3);
+      simpul(x(3), y1, 'Halaman hasil', 'Menampilkan data tersimpan', 5);
+      simpul(x(1), y2, 'KalkulatorTpp', 'Rumus saja, tanpa database', 4);
+      simpul(x(3), y2, 'MySQL', 'Tabel pegawai, parameter_tpp, simulasi_tpp', 0.5);
+      for (let i = 0; i < 3; i++) panah(x(i) + w + 8, y1 + h / 2, x(i + 1) - 8, y1 + h / 2);
+      // service ke kalkulator dan ke database
+      const siku = (dari, ke) => {
+        const ty = y2 + h / 2;
+        garis(dari, y1 + h + 8, dari, ty, W.redup, 3);
+        panah(dari, ty, ke, ty);
+      };
+      siku(x(2) + w * .3, x(1) + w + 8);
+      siku(x(2) + w * .7, x(3) - 8);
+    },
+  },
+
+  {
+    judul: '39 test otomatis menjaga rumus dan validasi',
+    catatan: [
+      'Ada 39 test dengan 121 pemeriksaan, dan semuanya lolos.',
+      'Test rumus memakai contoh di soal, jadi hasil Rp4.200.000 selalu terjaga.',
+      'Test simulasi mencakup keputusan tadi: riwayat tidak berubah saat parameter diganti dan pegawai dihapus.',
+      'Kalau diminta menunjukkan, jalankan php artisan test. Test memakai SQLite di memori, jadi data MySQL tidak tersentuh.',
+    ],
+    gambarSlide(s) {
+      judul(s.judul);
+      const baris = [
+        [14, 'Simulasi', 'Hasil tersimpan, riwayat tidak berubah, saringan periode, isian salah ditolak'],
+        [9, 'Parameter', 'Nilai bawaan, penyimpanan, total bobot harus 100%'],
+        [8, 'Pegawai', 'Tambah, ubah, hapus, NIP ganda ditolak'],
+        [8, 'Rumus', 'Contoh di soal, batas 0% dan 100%, pembulatan'],
+      ];
+      baris.forEach(([n, nama, isi], i) => {
+        const y = 240 + i * 150;
+        garis(KIRI, y, KANAN, y);
+        tulis(String(n), KIRI + 110, y + 36, { ukuran: 64, tebal: 700, warna: W.utama, rata: 'right' });
+        tulis(nama, KIRI + 170, y + 51, { ukuran: 38, tebal: 700 });
+        tulis(isi, KIRI + 470, y + 55, { ukuran: 32, lebar: KANAN - KIRI - 470, baris: 44 });
+      });
+      garis(KIRI, 840, KANAN, 840);
+      tulis('php artisan test', KIRI, 880, { ukuran: 34, keluarga: MONO, tebal: 600 });
+      tulis('39 lolos, 0 gagal', KANAN, 880, { ukuran: 34, rata: 'right' });
+    },
+  },
+
+  {
+    judul: 'Batasan prototipe ini',
+    catatan: [
+      'Sampaikan batasannya secara terbuka sebelum ditanya.',
+      'Login tidak dibuat karena soal tidak mewajibkannya. Sebelum dipakai di jaringan terbuka, login harus ditambahkan.',
+      'Aplikasi ini untuk simulasi, jadi hitungan di periode yang sama tidak menimpa yang lama.',
+      'Bootstrap diambil dari CDN supaya aplikasi bisa dijalankan tanpa proses build. Akibatnya, komputer harus tersambung ke internet.',
+    ],
+    gambarSlide(s) {
+      judul(s.judul);
+      [
+        ['Belum ada login', 'Penggunanya hanya administrator dan soal tidak mewajibkan autentikasi. Login harus ditambahkan sebelum aplikasi dipakai di jaringan terbuka.'],
+        ['Bukan penetapan resmi', 'Hasilnya simulasi. Satu pegawai boleh punya beberapa hitungan di periode yang sama supaya skenario bisa dibandingkan.'],
+        ['Perlu internet', 'Tampilan memakai Bootstrap dari CDN. Sebagai gantinya, aplikasi bisa dijalankan tanpa Node.js dan proses build.'],
+      ].forEach(([nama, isi], i) => {
+        const y = 250 + i * 225;
+        garis(KIRI, y, KANAN, y);
+        tulis(nama, KIRI, y + 44, { ukuran: 40, tebal: 700, lebar: 520 });
+        tulis(isi, KIRI + 600, y + 44, { ukuran: 34, lebar: KANAN - KIRI - 600, baris: 50 });
+      });
+    },
+  },
+
+  {
+    judul: 'Demo: kehadiran 90%, kinerja 80%',
+    catatan: [
+      'Sebelum presentasi: nyalakan MySQL, jalankan php artisan serve, cek koneksi internet, dan buka localhost:8000 di tab lain.',
+      '1. Buka Hitung TPP. Pilih Budi Santoso, Desember 2026, kehadiran 90, kinerja 80.',
+      '2. Pilih Hitung dan simpan. Totalnya harus Rp4.200.000.',
+      '3. Buka Parameter dan ganti nilai dasar menjadi 6000000.',
+      '4. Buka Riwayat dan tunjukkan bahwa hasil tadi tetap Rp4.200.000.',
+      '5. Isi bobot 40 dan 50 untuk menunjukkan pesan kesalahan.',
+      'Kalau demo bermasalah, jelaskan dari gambar di slide ini. Slide ini juga bisa dibiarkan terbuka selama tanya jawab.',
+    ],
+    gambarSlide(s) {
+      judul(s.judul);
+      const w = 790, h = 560;
+      [
+        [G.hitung, [20, 62, 680, 482], 'Isi form Hitung TPP', 'Budi Santoso, Desember 2026, 90 dan 80.'],
+        [G.hasil, [500, 62, 680, 482], 'Totalnya Rp4.200.000', 'Ganti nilai dasar, lalu cek lagi di Riwayat.'],
+      ].forEach(([berkas, potong, nama, isi], i) => {
+        const x = i ? KANAN - w : KIRI;
+        tangkapan(berkas, potong, [x, 224, w, h], null, null, 1);
+        tulis(nama, x, 820, { ukuran: 38, tebal: 700, lebar: w });
+        tulis(isi, x, 876, { ukuran: 32, lebar: w });
+      });
+      panah(KIRI + w + 22, 224 + h / 2, KANAN - w - 22, 224 + h / 2);
+    },
+  },
+];
+
+/* ---------- Menggambar ---------- */
+
+let nomor = 0, langkah = 0, langkahLama = 0, mulai = 0;
+const DURASI = 450;
+const tanpaGerak = matchMedia('(prefers-reduced-motion: reduce)');
+
+function gambarkan(waktu = performance.now()) {
+  const t = tanpaGerak.matches ? 1 : Math.max(0, Math.min(1, (waktu - mulai) / DURASI));
+  const skala = Math.min(kanvas.width / L, kanvas.height / T);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = W.latar; c.fillRect(0, 0, kanvas.width, kanvas.height);
+  c.setTransform(skala, 0, 0, skala, (kanvas.width - L * skala) / 2, (kanvas.height - T * skala) / 2);
+  const s = SLIDE[nomor];
+  s.gambarSlide(s, langkah, halus(t), langkahLama);
+  if (nomor > 0) tulis(`${nomor + 1} / ${SLIDE.length}`, KANAN, 1014, { ukuran: 24, warna: W.redup, rata: 'right' });
+  if (t < 1) requestAnimationFrame(gambarkan);
+}
+
+function ukur() {
+  const dpr = window.devicePixelRatio || 1;
+  kanvas.width = Math.round(innerWidth * dpr);
+  kanvas.height = Math.round(innerHeight * dpr);
+  gambarkan();
+}
+
+/* ---------- Navigasi ---------- */
+
+const jumlahLangkah = i => SLIDE[i].langkah || 0;
+
+function buka(n, l = 0) {
+  n = Math.max(0, Math.min(SLIDE.length - 1, n));
+  l = Math.max(0, Math.min(jumlahLangkah(n), l));
+  if (n === nomor && l === langkah) return;
+  const satuSlide = n === nomor;
+  langkahLama = satuSlide ? langkah : l;
+  mulai = satuSlide ? performance.now() : -DURASI;
+  nomor = n; langkah = l;
+  history.replaceState(null, '', `#${n + 1}.${l}`);
+  gambarkan();
+  bacakan();
+  isiCatatan();
+}
+
+const maju = () => langkah < jumlahLangkah(nomor) ? buka(nomor, langkah + 1) : nomor < SLIDE.length - 1 && buka(nomor + 1);
+const mundur = () => langkah > 0 ? buka(nomor, langkah - 1) : nomor > 0 && buka(nomor - 1, jumlahLangkah(nomor - 1));
+
+function layarPenuh() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
+/** Teks slide untuk pembaca layar, karena isi canvas tidak terbaca. */
+function bacakan() {
+  const s = SLIDE[nomor], b = s.butir;
+  const isi = !b ? '' : langkah ? `${b[langkah - 1].nama}. ${b[langkah - 1].isi}` : b.map(x => `${x.nama}. ${x.isi}`).join(' ');
+  document.getElementById('teks').textContent = `Slide ${nomor + 1} dari ${SLIDE.length}. ${s.judul}. ${isi || s.catatan.join(' ')}`;
+}
+
+let ketikan = '';
+function tombol(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return;
+  if (/^\d$/.test(e.key)) { ketikan += e.key; return; }
+  if (e.key === 'Enter' && ketikan) { buka(+ketikan - 1); ketikan = ''; return; }
+  ketikan = '';
+  const aksi = {
+    ArrowRight: maju, ' ': maju, PageDown: maju, Enter: maju,
+    ArrowLeft: mundur, PageUp: mundur, Backspace: mundur,
+    ArrowDown: () => nomor < SLIDE.length - 1 && buka(nomor + 1), ArrowUp: () => buka(nomor - 1),
+    Home: () => buka(0), End: () => buka(SLIDE.length - 1),
+    f: layarPenuh, n: bukaCatatan,
+  }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (aksi) { e.preventDefault(); aksi(); }
+}
+
+/* ---------- Jendela catatan pembicara ---------- */
+
+let jendela = null, waktuMulai = 0;
+
+function bukaCatatan() {
+  if (jendela && !jendela.closed) { jendela.focus(); return; }
+  jendela = window.open('', 'catatan-etpp', 'width=760,height=680');
+  if (!jendela) { alert('Browser memblokir jendela catatan. Izinkan pop-up untuk halaman ini, lalu coba lagi.'); return; }
+  waktuMulai ||= Date.now();
+  const d = jendela.document;
+  d.title = 'Catatan E-TPP ASN';
+  d.documentElement.lang = 'id';
+  d.head.innerHTML = `<meta charset="utf-8"><title>Catatan E-TPP ASN</title><style>
+    body { font: 21px/1.5 system-ui, sans-serif; color: ${W.tinta}; background: ${W.latar}; margin: 0; padding: 24px 28px; }
+    header { display: flex; justify-content: space-between; color: ${W.redup}; font-variant-numeric: tabular-nums; }
+    h1 { font-size: 28px; line-height: 1.25; margin: 14px 0 18px; }
+    p { margin: 0 0 14px; }
+    footer { border-top: 1px solid ${W.garis}; margin-top: 24px; padding-top: 14px; color: ${W.redup}; }
+  </style>`;
+  d.body.innerHTML = '<header><span id="posisi"></span><span id="waktu"></span></header><h1 id="judul"></h1><div id="isi"></div><footer id="lanjut"></footer>';
+  d.onkeydown = tombol;
+  isiCatatan();
+  detak();
+}
+
+function isiCatatan() {
+  if (!jendela || jendela.closed) return;
+  const d = jendela.document, s = SLIDE[nomor], n = jumlahLangkah(nomor);
+  d.getElementById('posisi').textContent = `Slide ${nomor + 1} dari ${SLIDE.length}` + (n ? `, langkah ${langkah} dari ${n}` : '');
+  d.getElementById('judul').textContent = s.judul;
+  d.getElementById('isi').replaceChildren(...s.catatan.map(teks => {
+    const p = d.createElement('p'); p.textContent = teks; return p;
+  }));
+  d.getElementById('lanjut').textContent = SLIDE[nomor + 1] ? `Berikutnya: ${SLIDE[nomor + 1].judul}` : 'Ini slide terakhir.';
+  jendela.scrollTo(0, 0);
+}
+
+function detak() {
+  if (!jendela || jendela.closed) return;
+  const d = Math.floor((Date.now() - waktuMulai) / 1000);
+  const el = jendela.document.getElementById('waktu');
+  if (el) el.textContent = `${String(Math.floor(d / 60)).padStart(2, '0')}:${String(d % 60).padStart(2, '0')}`;
+}
+setInterval(detak, 1000);
+
+/* ---------- Mulai ---------- */
+
+let pewaktu;
+function bangun() {
+  document.body.classList.remove('diam');
+  clearTimeout(pewaktu);
+  pewaktu = setTimeout(() => document.body.classList.add('diam'), 2200);
+}
+
+const muat = berkas => new Promise(selesai => {
+  const img = new Image();
+  img.onload = () => { gambar[berkas] = img; selesai(); };
+  img.onerror = selesai;
+  img.src = berkas;
+});
+
+function dariAlamat() {
+  const m = location.hash.match(/^#(\d+)(?:\.(\d+))?$/);
+  if (m) buka(+m[1] - 1, +(m[2] || 0));
+}
+
+Promise.all(Object.values(G).map(muat)).then(() => {
+  mulai = -DURASI;
+  dariAlamat();
+  ukur();
+  bacakan();
+  bangun();
+  addEventListener('resize', ukur);
+  addEventListener('hashchange', dariAlamat);
+  addEventListener('keydown', tombol);
+  addEventListener('mousemove', bangun);
+  kanvas.addEventListener('click', maju);
+  const klik = (id, aksi) => document.getElementById(id).addEventListener('click', aksi);
+  klik('b-maju', maju); klik('b-mundur', mundur); klik('b-catatan', bukaCatatan); klik('b-penuh', layarPenuh);
+});
+</script>
+</body>
+</html>
